@@ -2,11 +2,17 @@ name: Build Android APK
 on:
   workflow_dispatch:
   push:
+    branches: ['**']
     tags: ['v*']
 permissions:
   contents: write
+concurrency:
+  group: market-monitor-build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   build:
+    # Publish on default branch pushes, version tags, and manual runs.
+    if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -55,7 +61,9 @@ jobs:
       - name: Build installable APK
         run: gradle -p android assembleDebug --no-daemon
       - name: Copy APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk MarketMonitor.apk
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk MarketMonitor.apk
+          test -s MarketMonitor.apk
       - uses: actions/upload-artifact@v4
         with:
           name: MarketMonitor
@@ -63,6 +71,20 @@ jobs:
       - name: Publish APK in GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          if [ "${{ github.ref_type }}" = tag ]; then TAG="${{ github.ref_name }}"; else TAG="build-${{ github.run_number }}-${{ github.run_attempt }}"; fi
-          if gh release view "$TAG" >/dev/null 2>&1; then gh release upload "$TAG" MarketMonitor.apk --clobber; else gh release create "$TAG" MarketMonitor.apk --target "${{ github.sha }}" --title "Market Monitor $TAG" --notes "Personal-use debug APK. HTTPS backend required."; fi
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="build-$GITHUB_RUN_NUMBER-$GITHUB_RUN_ATTEMPT"
+          fi
+          TITLE="Market Monitor $TAG"
+          NOTES="Personal-use debug APK. HTTPS backend required. Commit: $GITHUB_SHA"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" MarketMonitor.apk --clobber
+          else
+            gh release create "$TAG" MarketMonitor.apk \
+              --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+          fi
+          echo "Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
