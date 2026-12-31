@@ -7,8 +7,21 @@ android {
         applicationId 'com.marketmonitor.app'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0.0'
+        // GitHub 빌드 번호를 사용해 새 APK의 버전이 항상 올라가게 합니다.
+        versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
+        versionName '1.1.0'
+    }
+    def keystorePath = System.getenv('SIGNING_KEYSTORE')
+    if (keystorePath) {
+        signingConfigs {
+            debug {
+                storeFile file(keystorePath)
+                storeType 'pkcs12'
+                storePassword System.getenv('SIGNING_PASSWORD')
+                keyAlias 'marketmonitor'
+                keyPassword System.getenv('SIGNING_PASSWORD')
+            }
+        }
     }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
 }

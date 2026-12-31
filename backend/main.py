@@ -1,7 +1,7 @@
-import os, json, re, hmac, math, threading, sqlite3, time, uuid
+import os, json, re, hmac, math, threading, sqlite3, uuid
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, Depends, Header
 from pydantic import BaseModel, Field
@@ -27,11 +27,14 @@ def initial():
           ("TSLA","테슬라",[standard("donchian",{"buy_days":15,"sell_days":300})]),
           ("KRX-PREMIUM","금 김치 프리미엄",[]),("XAUUSD=X","금 현물 (공급 여부 확인 필요)",[]),("KRW=X","원·달러 환율",[])]
     return {"assets":{s:{"symbol":s,"name":n,"strategies":p,"signals":[],"summary":{"status":"unavailable","counts":{}},"quote":None,"error":"수집 대기","enabled":True,"signal_alert":True} for s,n,p in rows},"alerts":[],"events":[],"devices":[],"reports":{},"last_cycle":None,"settings":{"daily_report":True,"monthly_report":True,"report_hour":8}}
+@contextmanager
 def connect():
     DB.parent.mkdir(parents=True,exist_ok=True)
     c=sqlite3.connect(DB,timeout=15)
-    c.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
-    return c
+    try:
+        c.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL)")
+        with c: yield c
+    finally: c.close()
 def load():
     with connect() as c:
         row=c.execute("SELECT data FROM state WHERE id=1").fetchone()
@@ -40,7 +43,7 @@ def load():
 def save(s):
     with connect() as c: c.execute("INSERT OR REPLACE INTO state VALUES(1,?)",(json.dumps(s,ensure_ascii=False,allow_nan=False),))
 def auth(authorization:str=Header(default="")):
-    if not TOKEN or not hmac.compare_digest(authorization,"Bearer "+TOKEN): raise HTTPException(401,"인증 토큰 확인")
+    if not TOKEN or not hmac.compare_digest(authorization.encode(),("Bearer "+TOKEN).encode()): raise HTTPException(401,"인증 토큰 확인")
 def push(tokens,event):
     if not tokens or not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"): return
     try:
@@ -50,6 +53,9 @@ def push(tokens,event):
         for token in tokens:
             try:
                 messaging.send(messaging.Message(token=token,notification=messaging.Notification(title=event["title"],body=event["body"]),data={"event_id":event["id"]},android=messaging.AndroidConfig(priority="high",notification=messaging.AndroidNotification(channel_id="market_alerts",tag=event["id"]))))
+            except messaging.UnregisteredError:
+                with lock:
+                    st=load(); st["devices"]=[d for d in st["devices"] if d!=token]; save(st)
             except Exception as e: print("FCM:",type(e).__name__,flush=True)
     except Exception as e: print("FCM setup:",type(e).__name__,flush=True)
 def event(state,kind,symbol,title,body):
@@ -93,7 +99,7 @@ def cycle():
                 ev=[]
                 for signal in new:
                     before=prev.get(signal["kind"],{})
-                    if fresh and a["signal_alert"] and signal["status"]!="unavailable" and (before.get("status")!=signal["status"] or before.get("params")!=signal["params"]):
+                    if before and fresh and a["signal_alert"] and signal["status"]!="unavailable" and before["status"]!=signal["status"]:
                         ev.append(event(st,"signal",symbol,f"{a['name']} · {signal['name']} {KOREAN[signal['status']]}",signal["detail"]+" · "+str(signal["asof"])))
                 for rule in st["alerts"]:
                     if rule["symbol"]==symbol and check_alarm(rule,q):
@@ -133,12 +139,12 @@ def loop():
         wake.wait(POLL); wake.clear()
 @asynccontextmanager
 async def lifespan(app):
-    if len(TOKEN)<20: raise RuntimeError("APP_TOKEN을 20자 이상으로 설정하세요")
+    if len(TOKEN)<20 or TOKEN.startswith("replace-with"): raise RuntimeError("APP_TOKEN을 20자 이상의 임의 값으로 설정하세요")
     with lock: load()
     stop.clear(); t=threading.Thread(target=loop,daemon=True); t.start()
     yield
     stop.set(); wake.set(); t.join(timeout=2)
-app=FastAPI(title="Market Monitor",lifespan=lifespan,dependencies=[Depends(auth)])
+app=FastAPI(title="Market Monitor",lifespan=lifespan,docs_url=None,redoc_url=None,openapi_url=None,dependencies=[Depends(auth)])
 class Asset(BaseModel):
     symbol:str=Field(min_length=1,max_length=32)
     name:str=Field(default="",max_length=80)

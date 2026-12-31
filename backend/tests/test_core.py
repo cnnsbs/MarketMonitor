@@ -68,4 +68,27 @@ class Core(unittest.TestCase):
             self.assertEqual(c.post("/alerts",json={"symbol":"AAPL","direction":"above","target":200},headers=headers).status_code,200)
             self.assertEqual(c.delete("/assets/AAPL",headers=headers).status_code,200)
             self.assertEqual(len(c.get("/snapshot",headers=headers).json()["alerts"]),0)
+    def run_cycle(self,statuses):
+        from unittest.mock import patch
+        idx=pd.date_range(end=datetime.now(timezone.utc)-timedelta(days=1),periods=60)
+        b=pd.DataFrame({"Close":100.0,"High":101.0,"Low":99.0},index=idx)
+        q={"price":100.0,"asof":datetime.now(timezone.utc).isoformat(),"unit":"USD","intraday":True}
+        with tempfile.TemporaryDirectory() as td:
+            main.DB=Path(td)/"test.db"; st=main.initial(); st["assets"]={"SPY":st["assets"]["SPY"]}
+            st["settings"].update(daily_report=False,monthly_report=False); main.save(st); main.stop.clear()
+            for s in statuses:
+                r={"kind":"momentum","name":"m","params":{},"status":s,"detail":"","asof":"2026-01-01"}
+                with patch.object(main,"fetch",return_value=(q,b,b)),patch.object(main,"evaluate",return_value=r): main.cycle()
+            out=main.load(); self.assertIsNone(out["assets"]["SPY"]["error"]); return out["events"]
+    def test_signal_alert_only_on_transition(self):
+        self.assertEqual(len(self.run_cycle(["buy","buy"])),0)
+        self.assertEqual(len(self.run_cycle(["buy","sell"])),1)
+    def test_change_uses_previous_day(self):
+        from market import change_pct
+        b=pd.DataFrame({"Close":[100.0,110.0]},index=pd.to_datetime(["2026-01-01","2026-01-02"],utc=True))
+        self.assertEqual(change_pct(110.0,datetime(2026,1,2,20,tzinfo=timezone.utc),b),10.0)
+        self.assertEqual(change_pct(121.0,datetime(2026,1,3,tzinfo=timezone.utc),b),10.0)
+    def test_non_ascii_token_is_401(self):
+        with self.assertRaises(main.HTTPException) as e: main.auth("Bearer 토큰")
+        self.assertEqual(e.exception.status_code,401)
 if __name__=="__main__":unittest.main()

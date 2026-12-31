@@ -1,4 +1,4 @@
-# Market Monitor 1.0 — 개인용 Android 금융 모니터
+# Market Monitor 1.1 — 개인용 Android 금융 모니터
 
 기존 5개 Python 스크립트의 6개 분석 기능을 통합한 Android 앱 + Python API 서버입니다. 주문/자동매매 기능은 없습니다. 매수·매도·중립은 사용자가 선택한 규칙의 상태이며 실제 투자 판단을 대신하지 않습니다.
 
@@ -20,14 +20,21 @@
 
 ### A. GitHub에서 APK 만들기 (Android Studio 불필요)
 
-1. 압축을 풀고 `MarketMonitor` 폴더 **안에 있는 내용 전체**를 빈 개인 GitHub 저장소의 루트에 업로드합니다. 숨김 폴더인 `.github/workflows/android.yml`도 반드시 포함합니다. 기존 저장소에는 덮어쓰지 마세요.
-2. 저장소 Settings → Actions → General에서 Actions 사용 및 워크플로의 쓰기 권한 허용 여부를 확인합니다.
-3. Actions → **Build Android APK** → Run workflow → Run workflow.
-4. 실행 성공 후 Releases에 생성된 `build-번호-시도` 릴리스의 `MarketMonitor.apk`를 다운로드합니다. Actions 실행 결과의 Artifacts에서도 APK를 받을 수 있습니다.
+1. 압축을 풀면 나오는 **내용 전체**(`.github`, `android`, `backend`, `README.md` 등)를 저장소의 루트에 올립니다. 숨김 폴더 `.github`와 `.gitignore`도 포함해야 합니다.
+2. 기본 브랜치(main)에 올리면 **Build Android APK**가 자동 실행됩니다. Actions → Build Android APK → Run workflow로 수동 실행도 가능합니다.
+3. 성공하면 저장소의 **Releases**에 `MarketMonitor.apk`가 등록됩니다. 최신 APK 주소는 항상 `https://github.com/사용자명/저장소명/releases/latest/download/MarketMonitor.apk`입니다.
+4. Releases 등록이 403으로 실패하면 Settings → Actions → General → Workflow permissions를 확인하세요.
 5. Android 8 이상 스마트폰에서 APK 설치(출처를 신뢰하는 경우에만 해당 설치 앱의 출처 제한 해제). 알림 권한 허용.
 6. 앱의 설정에서 아래 B에서 마련한 HTTPS 서버 주소와 APP_TOKEN 입력 후 저장 및 연결.
 
-APK는 개인용 debug 서명입니다. GitHub 새 실행 환경의 임시 debug 서명은 이전 설치와 다를 수 있으므로 업데이트 실패 가능성이 있습니다. 계속 업데이트하려면 본인의 서명 키를 사용하는 정식 릴리스 서명으로 전환하거나, 기존 앱 삭제 후 재설치(서버에 저장된 종목/전략/알림은 유지, 앱 연결 정보는 다시 입력)가 필요합니다. 공개 배포 시 별도 심사 및 데이터 사용 권한을 확인하세요.
+#### 업데이트용 고정 서명 키 (권장, 최초 1회)
+
+키가 없으면 빌드마다 서명이 달라져 기존 앱 위에 설치되지 않을 수 있습니다. 저장소 Settings → Secrets and variables → Actions → New repository secret에서 두 개를 등록하세요.
+
+- `SIGNING_KEYSTORE_BASE64`: PKCS12 키 파일을 base64로 바꾼 문자열 (키 별칭은 `marketmonitor`)
+- `SIGNING_PASSWORD`: 키 비밀번호
+
+키와 비밀번호는 저장소에 올리지 말고 따로 백업하세요. 키를 처음 적용할 때는 기존 앱을 한 번 삭제해야 합니다.
 
 ### B. Python 서버 실행
 
@@ -102,9 +109,15 @@ MarketMonitor/
   README.md
 ```
 
+## 1.1 변경 사항
+
+- 빌드: Artifact 저장공간 한도 초과로 실패하던 업로드 단계를 제거하고 Releases에만 등록. 액션을 Node 24 버전으로 갱신. 고정 서명 키와 자동 버전 번호 지원.
+- 앱: 자동 새로고침 시 설정 입력값과 스크롤 위치 유지, 뒤로 가기로 시세 화면 이동, 서버 연결 전 보고서 설정 저장 차단.
+- 서버: 첫 수집을 전략 전환으로 알리던 문제 수정, 등락률을 시세 전날 종가 기준으로 계산, 예시 토큰 사용 차단, API 문서 페이지 비공개, 만료된 푸시 기기 정리, DB 연결 정리.
+
 ## 5. 개발 및 확인
 
 Android Studio에서 android 폴더 열기 또는 Gradle 8.9 + JDK 17 + Android SDK 35 환경에서 `gradle -p android assembleDebug`.
 백엔드 테스트: `cd backend` → `python -m unittest discover -s tests -v`.
 
-현재 제작 환경에서 백엔드 규칙 및 API 테스트 10개 통과. Android SDK/Gradle이 설치되어 있지 않아 APK 컴파일, 에뮬레이터/실기기 실행, 실제 금융 데이터 공급자 통신, FCM 및 KRX 연동은 검증되지 않았습니다. 실제 사용 전 GitHub Actions 빌드, 서버 연결, 각 종목 시세와 알림 테스트를 진행하세요. ZIP에는 API 키 및 개인 사용자 이메일이 없습니다.
+백엔드 테스트 13개 통과. 실기기 실행, 실제 금융 데이터 통신, FCM 및 KRX 연동은 검증되지 않았습니다. 실제 사용 전 GitHub Actions 빌드, 서버 연결, 각 종목 시세와 알림 테스트를 진행하세요. ZIP에는 API 키 및 개인 사용자 이메일이 없습니다.

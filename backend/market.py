@@ -10,6 +10,13 @@ def finite(v):
     if not math.isfinite(v): raise ValueError("non-finite price")
     return v
 
+def change_pct(price,stamp,bars):
+    """시세 날짜보다 앞선 마지막 종가 대비 등락률. 주말/장 마감 후 0%로 보이는 문제 방지."""
+    tz=bars.index.tz
+    day=(stamp.astimezone(tz) if tz else stamp).date()
+    before=bars[bars.index.date<day]
+    return round((price/float(before.Close.iloc[-1])-1)*100,4) if len(before) else None
+
 def yahoo(symbol):
     import yfinance as yf
     t=yf.Ticker(symbol)
@@ -40,8 +47,8 @@ def yahoo(symbol):
     try: unit=unit or str(t.history_metadata.get("currency") or "")
     except Exception: pass
     quote["unit"]=unit or "거래 통화"
-    quote["change"]=round((quote["price"]/float(bars.Close.iloc[-1])-1)*100,4) if quote["intraday"] else None
-    quote["history"]=[{"date":str(i.date()),"close":finite(r.Close),"open":finite(r.Open),"high":finite(r.High),"low":finite(r.Low)} for i,r in bars.tail(365).iterrows()]
+    quote["change"]=change_pct(quote["price"],stamp,bars) if quote["intraday"] else None
+    quote["history"]=[{"date":str(i.date()),"close":finite(r.Close),"open":finite(r.Open),"high":finite(r.High),"low":finite(r.Low)} for i,r in bars.tail(120).iterrows()]
     return quote,bars,monthly
 
 def premium():
@@ -96,8 +103,8 @@ def spot(symbol):
     intr=series("5min",3)
     if intr.empty: raise ValueError("금속 현물 시세 없음")
     v=finite(intr.Close.iloc[-1])
-    q={"price":v,"asof":intr.index[-1].isoformat(),"source":"Twelve Data · 5분봉 (지연 가능)","intraday":True,"unit":"USD/oz","change":(v/float(bars.Close.iloc[-1])-1)*100,
-       "history":[{"date":str(i.date()),"close":finite(r.Close),"open":finite(r.Open),"high":finite(r.High),"low":finite(r.Low)} for i,r in bars.tail(365).iterrows()]}
+    q={"price":v,"asof":intr.index[-1].isoformat(),"source":"Twelve Data · 5분봉 (지연 가능)","intraday":True,"unit":"USD/oz","change":change_pct(v,intr.index[-1],bars),
+       "history":[{"date":str(i.date()),"close":finite(r.Close),"open":finite(r.Open),"high":finite(r.High),"low":finite(r.Low)} for i,r in bars.tail(120).iterrows()]}
     return q,bars,monthly
 
 def fetch(symbol):
