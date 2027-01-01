@@ -1,32 +1,26 @@
 package com.marketmonitor.app;
 import android.content.Context;
 import androidx.work.*;
-import org.json.*;
-import java.util.*;
+import org.json.JSONObject;
+import java.time.LocalDateTime;
 
 public class SyncWorker extends Worker {
+    private static final Object LOCK=new Object();
     public SyncWorker(Context c,WorkerParameters p){super(c,p);}
-    @Override public Result doWork(){
-        Context c=getApplicationContext();
-        if(Api.base(c).isEmpty())return Result.success();
-        try{
-            String token=Api.prefs(c).getString("fcm_token","");
-            if(!token.isEmpty()&&!Api.prefs(c).getBoolean("fcm_registered",false)){
-                try{Api.call(c,"POST","/devices",Api.json("token",token));Api.prefs(c).edit().putBoolean("fcm_registered",true).apply();}catch(Exception ignored){}
-            }
-            JSONObject data=Api.call(c,"GET","/snapshot",null);
-            JSONArray events=data.optJSONArray("events");
-            if(events!=null){
-                Set<String> seen=new HashSet<>(Api.prefs(c).getStringSet("seen",Collections.emptySet()));
-                boolean first=!Api.prefs(c).getBoolean("sync_initialized",false);
-                boolean push=data.optBoolean("push_configured")&&Api.prefs(c).getBoolean("fcm_registered",false);
-                Set<String> next=new HashSet<>();
-                for(int i=events.length()-1;i>=0;i--){JSONObject e=events.optJSONObject(i);if(e==null)continue;String id=e.optString("id");next.add(id);
-                    if(!first&&!push&&!seen.contains(id)&&!e.optBoolean("read"))Notifications.show(c,id,e.optString("title"),e.optString("body"));
-                }
-                Api.prefs(c).edit().putStringSet("seen",next).putBoolean("sync_initialized",true).apply();
-            }
-            return Result.success();
-        }catch(Exception e){return Result.retry();}
+    static Engine engine(Context c)throws Exception{
+        Store store=new Store(c.getFilesDir());String key=store.load().getJSONObject("settings").optString("gold_key");
+        return new Engine(store,new Market(Market::download,url->WebText.read(c,url),key));
     }
+    @Override public Result doWork(){synchronized(LOCK){
+        Context c=getApplicationContext();
+        try{
+            Engine engine=engine(c);LocalDateTime slot=Scheduler.due(engine.store.load(),LocalDateTime.now());
+            if(slot==null)return Result.success();
+            Engine.Outcome out=engine.run();
+            boolean retry=out.ok==0&&out.failed>0&&getRunAttemptCount()<4;
+            if(!retry)engine.finish(slot,out);
+            for(JSONObject e:out.events)Notifications.show(c,e.optString("id"),e.optString("title"),e.optString("body"));
+            return retry?Result.retry():Result.success();
+        }catch(Exception e){android.util.Log.e("MarketMonitor","check",e);return getRunAttemptCount()<4?Result.retry():Result.failure();}
+    }}
 }

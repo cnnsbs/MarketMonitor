@@ -1,5 +1,4 @@
 plugins { id 'com.android.application' }
-if (file('google-services.json').exists()) { apply plugin: 'com.google.gms.google-services' }
 android {
     namespace 'com.marketmonitor.app'
     compileSdk 35
@@ -9,7 +8,7 @@ android {
         targetSdk 35
         // GitHub 빌드 번호를 사용해 새 APK의 버전이 항상 올라가게 합니다.
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
-        versionName '1.1.0'
+        versionName '2.0.0'
     }
     def keystorePath = System.getenv('SIGNING_KEYSTORE')
     if (keystorePath) {
@@ -27,6 +26,9 @@ android {
 }
 dependencies {
     implementation 'androidx.work:work-runtime:2.10.0'
-    implementation platform('com.google.firebase:firebase-bom:33.7.0')
-    implementation 'com.google.firebase:firebase-messaging'
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.24')
+}
+// 저장소에 남아 있을 수 있는 1.x 서버용 파일은 빌드에서 제외합니다.
+tasks.withType(JavaCompile).configureEach {
+    exclude '**/Api.java', '**/PushService.java'
 }

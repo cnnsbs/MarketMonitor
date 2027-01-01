@@ -1,13 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <application android:theme="@style/AppTheme" android:label="Market Monitor" android:allowBackup="false" android:usesCleartextTraffic="false" android:icon="@android:drawable/ic_menu_sort_by_size">
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <application android:theme="@style/AppTheme" android:label="Market Monitor" android:allowBackup="true" android:usesCleartextTraffic="false" android:icon="@android:drawable/ic_menu_sort_by_size">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
-        <service android:name=".PushService" android:exported="false">
-            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
-        </service>
-        <meta-data android:name="com.google.firebase.messaging.default_notification_channel_id" android:value="market_alerts"/>
+        <receiver android:name=".CheckReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.intent.action.TIME_SET"/>
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
