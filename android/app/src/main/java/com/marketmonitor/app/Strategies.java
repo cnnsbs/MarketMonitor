@@ -37,10 +37,18 @@ final class Strategies {
         for(Map.Entry<String,Double> e:p.entrySet()){double v=e.getValue();if(v==Math.rint(v))o.put(e.getKey(),(int)v);else o.put(e.getKey(),v);}
         return o;
     }
-    static JSONObject config(String kind,JSONObject raw,boolean enabled)throws JSONException{
-        return new JSONObject().put("kind",kind).put("params",params(validate(kind,raw))).put("enabled",enabled);
+    static JSONObject config(String kind,JSONObject raw,boolean enabled)throws JSONException{return config(kind,raw,enabled,"1d");}
+    /** interval "1mo"은 월봉으로 계산합니다. 월간 모멘텀은 항상 월봉입니다. */
+    static JSONObject config(String kind,JSONObject raw,boolean enabled,String interval)throws JSONException{
+        return new JSONObject().put("interval",kind.equals("momentum")||"1mo".equals(interval)?"1mo":"1d").put("kind",kind).put("params",params(validate(kind,raw))).put("enabled",enabled);
     }
 
+    static JSONObject evaluate(JSONObject config,List<Market.Bar> bars,List<Market.Month> months)throws JSONException{
+        String kind=config.getString("kind");JSONObject raw=config.optJSONObject("params");
+        if(kind.equals("momentum")||!config.optString("interval").equals("1mo"))return evaluate(kind,raw,bars,months);
+        List<Market.Bar> m=new ArrayList<>();for(Market.Month x:months)m.add(new Market.Bar(java.time.YearMonth.parse(x.label).atEndOfMonth(),x.close,x.close,x.close,x.close,x.close));
+        JSONObject r=evaluate(kind,raw,m,months);return r.put("name",name(kind)+" (월봉)").put("asof",months.isEmpty()?"":months.get(months.size()-1).label);
+    }
     static JSONObject evaluate(String kind,JSONObject raw,List<Market.Bar> bars,List<Market.Month> months)throws JSONException{
         Map<String,Double> p=validate(kind,raw);
         String asof=kind.equals("momentum")?(months.isEmpty()?"":months.get(months.size()-1).label):(bars.isEmpty()?"":bars.get(bars.size()-1).date.toString());

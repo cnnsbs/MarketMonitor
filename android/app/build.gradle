@@ -8,7 +8,7 @@ android {
         targetSdk 35
         // GitHub 빌드 번호를 사용해 새 APK의 버전이 항상 올라가게 합니다.
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger())
-        versionName '2.0.0'
+        versionName '2.1.0'
     }
     def keystorePath = System.getenv('SIGNING_KEYSTORE')
     if (keystorePath) {

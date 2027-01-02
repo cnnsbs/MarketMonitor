@@ -43,8 +43,9 @@ final class Market {
     }
     static String enc(String s){try{return URLEncoder.encode(s,"UTF-8").replace("+","%20");}catch(UnsupportedEncodingException e){throw new IllegalStateException(e);}}
 
-    JSONObject chart(String symbol,String range,String interval)throws Exception{
-        String tail="/v8/finance/chart/"+enc(symbol)+"?range="+range+"&interval="+interval;String body;
+    JSONObject chart(String symbol,String range,String interval)throws Exception{return request(symbol,"range="+range+"&interval="+interval);}
+    private JSONObject request(String symbol,String query)throws Exception{
+        String tail="/v8/finance/chart/"+enc(symbol)+"?"+query;String body;
         try{body=http.get("https://query1.finance.yahoo.com"+tail);}
         catch(FileNotFoundException e){throw e;}
         catch(IOException e){body=http.get("https://query2.finance.yahoo.com"+tail);}
@@ -53,7 +54,21 @@ final class Market {
         return r.getJSONObject(0);
     }
 
-    Result fetch(String symbol,Instant now)throws Exception{return symbol.equals(PREMIUM)?premium(now):daily(chart(symbol,"5y","1d"),symbol,now);}
+    Result fetch(String symbol,Instant now)throws Exception{return fetch(symbol,now,false);}
+    Result fetch(String symbol,Instant now,boolean longer)throws Exception{return symbol.equals(PREMIUM)?premium(now):daily(chart(symbol,longer?"10y":"5y","1d"),symbol,now);}
+
+    private static final String DATASETS="https://raw.githubusercontent.com/datasets/";
+    /** 백테스트용 전체 기록. 금·은·S&P 500은 거래소 시세 이전 구간을 장기 월별 시세로 보충합니다. */
+    Backtest.Data longHistory(String symbol,boolean monthly,Instant now)throws Exception{
+        Result r=daily(request(symbol,"period1=-2208988800&period2="+now.getEpochSecond()+"&interval=1d"),symbol,now);
+        if(!monthly)return Backtest.daily(r.bars);
+        String file=symbol.equals("GC=F")?"gold-prices/main/data/monthly.csv":symbol.equals("SI=F")?"silver-prices/main/data/monthly.csv":symbol.equals("SPY")?"s-and-p-500/main/data/data.csv":"";
+        TreeMap<YearMonth,Double> older=null;String note="";
+        if(!file.isEmpty())try{older=Backtest.csv(http.get(DATASETS+file),symbol.equals("SPY"));}catch(Exception e){note="장기 시세를 받지 못해 Yahoo 기록만 사용했습니다.";}
+        // 금은 달러의 금 태환이 끝난 뒤, 자유롭게 거래된 기간만 씁니다.
+        if(older!=null&&symbol.equals("GC=F"))older=new TreeMap<>(older.tailMap(YearMonth.of(1971,9)));
+        Backtest.Data d=Backtest.monthly(r.months,older);d.note=note;return d;
+    }
 
     static Result daily(JSONObject root,String symbol,Instant now)throws JSONException{
         JSONObject meta=root.getJSONObject("meta");ZoneId tz=ZoneId.of(meta.optString("exchangeTimezoneName","UTC"));
@@ -64,7 +79,7 @@ final class Market {
         TreeMap<LocalDate,Bar> map=new TreeMap<>();
         for(int i=0;i<ts.length();i++){
             double a=o.optDouble(i,Double.NaN),b=h.optDouble(i,Double.NaN),d=l.optDouble(i,Double.NaN),e=c.optDouble(i,Double.NaN);
-            if(!(a>0&&b>0&&d>0&&e>0))continue;
+            if(!(e>0))continue;if(!(a>0))a=e;if(!(b>0))b=Math.max(a,e);if(!(d>0))d=Math.min(a,e);
             double x=adj==null?e:adj.optDouble(i,e);LocalDate day=Instant.ofEpochSecond(ts.getLong(i)).atZone(tz).toLocalDate();
             map.put(day,new Bar(day,a,b,d,e,x>0?x:e));
         }
@@ -86,8 +101,7 @@ final class Market {
         String unit=symbol.equals("GC=F")||symbol.equals("SI=F")?"USD/oz":symbol.equals("KRW=X")?"KRW/USD":meta.optString("currency","");
         r.quote=new JSONObject().put("price",price).put("asof",asof.toString()).put("source","Yahoo Finance (지연 가능)").put("unit",unit);
         if(prev>0)r.quote.put("change",(price/prev-1)*100);
-        JSONArray hist=new JSONArray();for(int i=Math.max(0,r.bars.size()-120);i<r.bars.size();i++){Bar b=r.bars.get(i);hist.put(new JSONObject().put("date",b.date.toString()).put("open",b.open).put("high",b.high).put("low",b.low).put("close",b.close));}
-        r.quote.put("history",hist);return r;
+        return r;
     }
 
     /** 지정 시각까지 끝난 30분 봉 중 마지막 종가. 4일보다 오래된 값은 쓰지 않습니다. */

@@ -9,17 +9,33 @@ import java.time.*;
 final class Store {
     interface Edit{void apply(JSONObject state)throws Exception;}
     private static final Object LOCK=new Object();
-    private final File file;
-    Store(File dir){file=new File(dir,"state.json");}
+    private final File file,charts;
+    Store(File dir){file=new File(dir,"state.json");charts=new File(dir,"charts");}
+
+    private File chart(String symbol){return new File(charts,Market.enc(symbol)+".csv");}
+    /** 차트용 일봉은 종목별 파일에 따로 둡니다 (최근 5년). */
+    void saveChart(String symbol,java.util.List<Market.Bar> bars)throws IOException{synchronized(LOCK){
+        charts.mkdirs();LocalDate from=bars.get(bars.size()-1).date.minusYears(5).minusDays(7);StringBuilder b=new StringBuilder();
+        for(Market.Bar x:bars)if(!x.date.isBefore(from))b.append(x.date).append(',').append(x.open).append(',').append(x.high).append(',').append(x.low).append(',').append(x.close).append('\n');
+        replace(chart(symbol),b.toString());
+    }}
+    java.util.List<Market.Bar> loadChart(String symbol){synchronized(LOCK){
+        java.util.List<Market.Bar> r=new java.util.ArrayList<>();File f=chart(symbol);if(!f.exists())return r;
+        try{for(String l:Files.readAllLines(f.toPath())){String[] c=l.split(",");double v=Double.parseDouble(c[4]);r.add(new Market.Bar(LocalDate.parse(c[0]),Double.parseDouble(c[1]),Double.parseDouble(c[2]),Double.parseDouble(c[3]),v,v));}}catch(Exception e){r.clear();}
+        return r;
+    }}
+    boolean hasChart(String symbol){return chart(symbol).exists();}
+    void deleteChart(String symbol){synchronized(LOCK){chart(symbol).delete();}}
 
     JSONObject load()throws Exception{synchronized(LOCK){
         if(!file.exists()){JSONObject s=initial(LocalDateTime.now());write(s);return s;}
         return new JSONObject(new String(Files.readAllBytes(file.toPath()),StandardCharsets.UTF_8));
     }}
     JSONObject update(Edit e)throws Exception{synchronized(LOCK){JSONObject s=load();e.apply(s);write(s);return s;}}
-    private void write(JSONObject s)throws IOException{
+    private void write(JSONObject s)throws IOException{replace(file,s.toString());}
+    private static void replace(File file,String text)throws IOException{
         File tmp=new File(file.getPath()+".tmp");
-        try(FileOutputStream o=new FileOutputStream(tmp)){o.write(s.toString().getBytes(StandardCharsets.UTF_8));o.getFD().sync();}
+        try(FileOutputStream o=new FileOutputStream(tmp)){o.write(text.getBytes(StandardCharsets.UTF_8));o.getFD().sync();}
         Files.move(tmp.toPath(),file.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
     }
 
@@ -56,7 +72,7 @@ final class Store {
         JSONObject b=new JSONObject(text);if(!b.optString("app").equals("MarketMonitor"))throw new IllegalArgumentException("Market Monitor 백업 파일이 아닙니다");
         JSONArray in=b.getJSONArray("assets"),out=new JSONArray();
         for(int i=0;i<in.length();i++){JSONObject x=in.getJSONObject(i);JSONArray st=x.getJSONArray("strategies");JSONObject[] c=new JSONObject[st.length()];
-            for(int j=0;j<c.length;j++){JSONObject y=st.getJSONObject(j);c[j]=Strategies.config(y.getString("kind"),y.optJSONObject("params"),y.optBoolean("enabled",true));}
+            for(int j=0;j<c.length;j++){JSONObject y=st.getJSONObject(j);c[j]=Strategies.config(y.getString("kind"),y.optJSONObject("params"),y.optBoolean("enabled",true),y.optString("interval"));}
             out.put(asset(x.getString("symbol"),x.getString("name"),c).put("signal_alert",x.optBoolean("signal_alert",true)));}
         JSONArray alerts=b.getJSONArray("alerts"),ok=new JSONArray();
         for(int i=0;i<alerts.length();i++){JSONObject x=alerts.getJSONObject(i);ok.put(new JSONObject().put("id",x.getString("id")).put("symbol",x.getString("symbol")).put("direction",x.getString("direction").equals("below")?"below":"above").put("target",x.getDouble("target")).put("repeat",x.optBoolean("repeat")).put("enabled",x.optBoolean("enabled")).put("armed",true).put("since",LocalDate.now().toString()));}

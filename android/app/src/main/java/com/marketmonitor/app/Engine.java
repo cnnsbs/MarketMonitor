@@ -44,7 +44,10 @@ final class Engine {
     }}
     void one(String symbol,Outcome out)throws Exception{
         Market.Result r=null;String error="";Instant now=Instant.now();
-        try{r=market.fetch(symbol,now);}catch(Exception e){error=e instanceof java.io.IOException&&!(e instanceof java.io.FileNotFoundException)?"시세를 가져오지 못했습니다 (네트워크 또는 서버)":e.getMessage()==null||e instanceof JSONException?"시세 형식을 읽지 못했습니다":e.getMessage();}
+        try{
+            JSONObject before=Store.find(store.load(),symbol);if(before==null)return;boolean longer=false;JSONArray cfg=before.getJSONArray("strategies");
+            for(int i=0;i<cfg.length();i++)if(cfg.getJSONObject(i).optString("interval").equals("1mo")&&!cfg.getJSONObject(i).getString("kind").equals("momentum"))longer=true;
+            r=market.fetch(symbol,now,longer);if(!r.bars.isEmpty())store.saveChart(symbol,r.bars);}catch(Exception e){error=e instanceof java.io.IOException&&!(e instanceof java.io.FileNotFoundException)?"시세를 가져오지 못했습니다 (네트워크 또는 서버)":e.getMessage()==null||e instanceof JSONException?"시세 형식을 읽지 못했습니다":e.getMessage();}
         final Market.Result result=r;final String problem=error;if(r==null)out.failed++;else out.ok++;
         store.update(s->{JSONObject a=Store.find(s,symbol);if(a==null)return;if(result==null)a.put("error",problem);else apply(s,a,result,now,out);});
     }
@@ -55,7 +58,7 @@ final class Engine {
         boolean fresh=!r.bars.isEmpty()&&Duration.between(r.bars.get(r.bars.size()-1).date.atStartOfDay(ZoneOffset.UTC).toInstant(),now).toDays()<=7;
         for(int i=0;i<cfg.length();i++){
             JSONObject c=cfg.getJSONObject(i);if(!c.optBoolean("enabled"))continue;String kind=c.getString("kind");
-            JSONObject x=Strategies.evaluate(kind,c.optJSONObject("params"),r.bars,r.months);String status=x.getString("status"),known="";
+            JSONObject x=Strategies.evaluate(c,r.bars,r.months);String status=x.getString("status"),known="";
             for(int j=0;j<old.length();j++)if(old.getJSONObject(j).getString("kind").equals(kind))known=old.getJSONObject(j).optString("known");
             // 일시적인 데이터 부족은 건너뛰고, 마지막으로 확인된 상태와 비교합니다.
             if(fresh&&!status.equals("unavailable")&&!known.isEmpty()&&!known.equals(status)&&a.optBoolean("signal_alert",true))
@@ -76,7 +79,14 @@ final class Engine {
             h.put(new JSONObject().put("date",day).put("open",v).put("high",v).put("low",v).put("close",v));
             if(h.length()>1)q.put("change_pp",v-h.getJSONObject(h.length()-2).getDouble("close"));
         }
-        JSONArray keep=new JSONArray();for(int i=Math.max(0,h.length()-365);i<h.length();i++)keep.put(h.get(i));q.put("history",keep);
+        JSONArray keep=new JSONArray();for(int i=Math.max(0,h.length()-2000);i<h.length();i++)keep.put(h.get(i));q.put("history",keep);
+    }
+
+    /** 백테스트를 실행하고 결과를 종목에 저장합니다. */
+    void backtest(String symbol,boolean monthly,int years)throws Exception{
+        JSONObject asset=Store.find(store.load(),symbol);if(asset==null)return;
+        JSONObject r=Backtest.run(market.longHistory(symbol,monthly,Instant.now()).last(years),asset.getJSONArray("strategies")).put("years",years).put("at",Instant.now().toString());
+        store.update(s->{JSONObject a=Store.find(s,symbol);if(a!=null)a.put("backtest",r);});
     }
 
     /** 정기 확인의 마무리: 처리한 시각을 기록하고 요약을 만듭니다. */
